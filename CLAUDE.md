@@ -37,9 +37,13 @@ Fleet Activities Yokosuka (CFAY), Japan.
   `cancelCard`. One active round per game. Finishing writes the lowest total to
   the Games tab as that game's win (a tie gives each tied player a win).
   Pushy Dos winning hands: a collapsible "📜 Winning hands" card (static markup,
-  section#rules) shown only on the Pushy Dos tab. Standard Pusoy Dos order:
+  section#rules) shown only on the Pushy Dos tab. Each rules card is a
+  section.rules with data-game="<game>"; it shows only on that game's tab. Standard Pusoy Dos order:
   cards 3 low → 2 high, suits ♣ < ♠ < ♥ < ♦, five-card hands straight < flush <
   full house < four of a kind < straight flush. Edit there for house rules.
+  Horse Racing (🏇): a win-based game (the 2–12 dice-and-cards horse race board
+  game) with a "🏇 How to play" card (section#rulesHorse). Everyone holding the
+  winning horse's cards gets a win.
   Removing a player: tap their circle → 🗑️ Remove from scoreboard (Apps Script
   `removePlayer`). It clears only the Player/Avatar/Status cells in Standings (the
   Wins/Rank formulas stay; the empty slot is reused by the next added player).
