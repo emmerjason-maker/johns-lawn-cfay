@@ -256,6 +256,14 @@
     }
     .dlg .status:empty { display: none; }
     .checks { display: grid; gap: 0.25rem; }
+    .counts { display: grid; gap: 0.35rem; }
+    .count-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.4rem 0.3rem 0.9rem; border: 2px solid var(--line); border-radius: 999px; }
+    .count-row.on { border-color: var(--c, var(--ink)); }
+    .count-name { flex: 1; font-weight: 700; color: var(--c, var(--ink)); }
+    .count-n { min-width: 1.4rem; text-align: center; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .count-row:not(.on) .count-n, .count-row:not(.on) .count-name { opacity: 0.55; }
+    .step { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--line); background: transparent; color: var(--ink); font-size: 1.3rem; line-height: 1; cursor: pointer; }
+    .step:disabled { opacity: 0.35; cursor: default; }
     .checks label {
       display: flex; align-items: center; gap: 0.75rem; min-height: 44px; padding: 0 0.5rem;
       border-bottom: 1px dashed var(--rule); font-family: var(--hand); font-size: 1.4rem; color: var(--c); cursor: pointer;
@@ -534,7 +542,7 @@
           <ul class="hands">
             <li>Take turns rolling. The horse matching the total moves up one peg.</li>
             <li>Roll a scratched horse? You pay its fine into the pot.</li>
-            <li>First horse across the finish line wins. Everyone holding that horse's cards splits the pot, so record a win for each of them.</li>
+            <li>First horse across the finish line wins. Everyone holding that horse's cards splits the pot, one share per card. On the scoreboard, tap any winner, then give each player one win per winning card.</li>
           </ul>
           <p class="rules-note">Odds: <b>7</b> comes up most (1 roll in 6); <b>2</b> and <b>12</b> are rarest (1 in 36). House rules vary, so play it your way.</p>
         </div>
@@ -679,6 +687,7 @@
       games: ["Pushy Dos", "Rummikub", "Golf", "Horse Racing"], // built-in game tabs (more can be added from the page)
       gameEmoji: { "Pushy Dos": "🃏", "Rummikub": "🀄", "Golf": "⛳", "Horse Racing": "🏇" }, // added games pick their own; otherwise 🎲
       scored: { "Golf": { holes: 9 } },  // games kept on a hole-by-hole scorecard; lowest total wins
+      multiWin: ["Horse Racing"],        // games with several winners at once; each player can get up to 4 wins (one per card)
       nightCutoffHours: 4,  // a game night runs until 4 a.m. (match the Apps Script)
       undoHours: 3          // undo only works this long after a win (match the Apps Script)
     };
@@ -888,6 +897,16 @@
         c.className = "crown"; c.setAttribute("aria-hidden", "true"); c.textContent = "👑";
         el.appendChild(c);
       }
+    }
+
+    // The last recorded game: one win, or several wins saved together (same time)
+    function lastGroup(data) {
+      const g = (data && data.games) || [];
+      const last = g[g.length - 1];
+      if (!last) return [];
+      let i = g.length - 1;
+      while (i > 0 && last.ts && g[i - 1].ts === last.ts) i--;
+      return g.slice(i);
     }
 
     function canUndo(data) {
@@ -1305,13 +1324,48 @@
       }
     }
 
+    // name: one player, or a list of players who all won the same game
     async function recordWin(name, game) {
-      const ok = await run({ action: "addWin", winner: name, game }, `${game} win added for ${name}.`, true);
+      const names = Array.isArray(name) ? name : [name];
+      const req = { action: "addWin", winner: names[0], game };
+      if (names.length > 1) req.winners = names;
+      const msg = names.length > 1 ? `${game} wins added: ${tally(names)}.` : `${game} win added for ${names[0]}.`;
+      const ok = await run(req, msg, true);
       if (ok) confetti();   // 🌸 every win gets a petal shower
+    }
+
+    // ["Chris", "Chris", "Jason"] -> "Chris ×2 and Jason"
+    function tally(names) {
+      const n = {};
+      names.forEach(w => { n[w] = (n[w] || 0) + 1; });
+      return joinNames(Object.keys(n).map(w => n[w] > 1 ? `${w} ×${n[w]}` : w));
+    }
+
+    const isMultiWin = (game) => (CONFIG.multiWin || []).includes(game);
+
+    // Games like Horse Racing: set how many wins each player gets (one per winning card held).
+    // The tapped player starts at 1.
+    async function pickWinners(name, game) {
+      // the players shown on the win buttons (tonight's roster), with their colors
+      const playing = [...$("winButtons").querySelectorAll("button.btn")]
+        .map(btn => ({ value: btn.textContent, color: btn.style.getPropertyValue("--c"), count: btn.textContent === name ? 1 : 0 }));
+      const res = await ask({
+        title: `${emojiOf(game)} Who won ${game}?`,
+        text: game === "Horse Racing"
+          ? "One win for each card of the winning horse. Holding two? Tap + twice."
+          : "Set how many wins each winner gets.",
+        counts: playing,
+        ok: "Add wins"
+      });
+      if (!res) return;
+      const winners = [];
+      for (const [who, n] of Object.entries(res.counts)) for (let i = 0; i < n; i++) winners.push(who);
+      if (winners.length) recordWin(winners, game);
     }
 
     async function addWin(name) {
       if (currentGame === ALL) return pickGame(name); // picking the game is the confirmation
+      if (isMultiWin(currentGame)) return pickWinners(name, currentGame);
       const ok = await ask({ title: `${emojiOf(currentGame)} ${currentGame} win for ${name}?`, ok: "Add win" });
       if (ok) recordWin(name, currentGame);
     }
@@ -1324,7 +1378,7 @@
       for (const game of gameList(DATA)) {
         const b = document.createElement("button");
         b.type = "button"; b.className = "btn"; b.textContent = `${emojiOf(game)} ${game}`;
-        b.addEventListener("click", () => { $("pickDialog").close(); recordWin(name, game); });
+        b.addEventListener("click", () => { $("pickDialog").close(); isMultiWin(game) ? pickWinners(name, game) : recordWin(name, game); });
         list.appendChild(b);
       }
       $("pickDialog").showModal();
@@ -1349,17 +1403,22 @@
       if (DATA) celebrate(render(DATA), false);
     }
 
+    function undoText(group) {
+      const who = tally(group.map(g => g.winner)), game = gameOf(group[0]);
+      return group.length > 1 ? `Removed the ${game} wins for ${who}.` : `Removed ${who}'s ${game} win.`;
+    }
+
     async function undoLast() {
-      const last = DATA && DATA.games[DATA.games.length - 1];
+      const group = lastGroup(DATA), last = group[0];
       if (!last || !canUndo(DATA)) return;
-      const ok = await ask({ title: "Undo the last game?", text: `${last.winner} won ${emojiOf(gameOf(last))} ${gameOf(last)} at ${prettyTime(last.ts)}.`, ok: "Undo it" });
-      if (ok) run({ action: "undo" }, `Removed ${last.winner}'s ${gameOf(last)} win.`, false);
+      const ok = await ask({ title: "Undo the last game?", text: `${tally(group.map(g => g.winner))} won ${emojiOf(gameOf(last))} ${gameOf(last)} at ${prettyTime(last.ts)}.`, ok: "Undo it" });
+      if (ok) run({ action: "undo" }, undoText(group), false);
     }
     $("undoBtn").addEventListener("click", undoLast);
     $("toastUndo").addEventListener("click", () => {
       $("toast").hidden = true;
-      const last = DATA && DATA.games[DATA.games.length - 1];
-      if (last && canUndo(DATA)) run({ action: "undo" }, `Removed ${last.winner}'s ${gameOf(last)} win.`, false);
+      const group = lastGroup(DATA);
+      if (group.length && canUndo(DATA)) run({ action: "undo" }, undoText(group), false);
     });
 
     /* ---------- Check-in ---------- */
@@ -1480,8 +1539,10 @@
 
     /* ---------- Page-style pop-ups (instead of the phone's plain ones) ----------
        ask({ title, text, fields: [{ key, placeholder, max }], ok }) resolves to
-       true (or the typed values) when confirmed, or null when cancelled. */
-    function ask({ title, text = "", fields = [], ok = "OK" }) {
+       true (or the typed values) when confirmed, or null when cancelled.
+       With counts: [{ value, color, count }] it shows a − / + counter (0 to 4) per name
+       and resolves to { counts: { value: n } } (at least one must be above 0). */
+    function ask({ title, text = "", fields = [], counts = null, ok = "OK" }) {
       return new Promise((resolve) => {
         const d = $("askDialog"), form = $("askForm"), wrap = $("askFields");
         $("askTitle").textContent = title;
@@ -1496,6 +1557,30 @@
           input.setAttribute("aria-label", f.placeholder || f.key);
           wrap.appendChild(input);
         }
+        if (counts) {
+          const box = document.createElement("div");
+          box.className = "counts";
+          for (const c of counts) {
+            const row = document.createElement("div");
+            row.className = "count-row"; row.dataset.value = c.value; row.dataset.n = String(c.count || 0);
+            if (c.color) row.style.setProperty("--c", c.color);
+            row.innerHTML = `<span class="count-name"></span><button type="button" class="step" aria-label="One less">−</button><span class="count-n" aria-live="polite"></span><button type="button" class="step" aria-label="One more">+</button>`;
+            row.querySelector(".count-name").textContent = c.value;
+            const show = () => {
+              const n = Number(row.dataset.n);
+              row.querySelector(".count-n").textContent = n;
+              row.classList.toggle("on", n > 0);
+              const [minus, plus] = row.querySelectorAll(".step");
+              minus.disabled = n <= 0; plus.disabled = n >= 4;
+            };
+            const [minus, plus] = row.querySelectorAll(".step");
+            minus.addEventListener("click", () => { row.dataset.n = String(Math.max(0, Number(row.dataset.n) - 1)); show(); });
+            plus.addEventListener("click", () => { row.dataset.n = String(Math.min(4, Number(row.dataset.n) + 1)); show(); });
+            show();
+            box.appendChild(row);
+          }
+          wrap.appendChild(box);
+        }
         let settled = false;
         const finish = (val) => {
           if (settled) return; settled = true;
@@ -1507,6 +1592,12 @@
         };
         const onSubmit = (e) => {
           e.preventDefault();
+          if (counts) {
+            const out = {};
+            for (const row of wrap.querySelectorAll(".count-row")) if (Number(row.dataset.n) > 0) out[row.dataset.value] = Number(row.dataset.n);
+            if (!Object.keys(out).length) { $("askText").textContent = "Give at least one player a win."; return; }
+            return finish({ counts: out });
+          }
           if (!fields.length) return finish(true);
           const out = {};
           for (const input of wrap.querySelectorAll("input")) out[input.name] = input.value.trim();
@@ -1519,7 +1610,7 @@
         $("askCancel").addEventListener("click", onCancel);
         d.addEventListener("cancel", onEsc);
         d.showModal();
-        const first = wrap.querySelector("input");
+        const first = counts ? null : wrap.querySelector("input");
         if (first) first.focus(); else $("askOk").focus();
       });
     }

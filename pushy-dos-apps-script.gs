@@ -74,14 +74,20 @@ function doPost(e) {
     const games = ss_().getSheetByName(GAMES);
 
     if (req.action === "addWin") {
-      if (names.indexOf(req.winner) < 0) return json_({ error: "Unknown player." });
+      // One winner ({ winner }) or several at once ({ winners: [...] }, e.g. everyone holding
+      // the winning horse). A name can repeat (one win per winning card, up to 4 each).
+      // Several winners share one Recorded time, so undo removes them together.
+      const winners = (Array.isArray(req.winners) && req.winners.length ? req.winners : [req.winner]).map(w => String(w || ""));
+      if (!winners.length || winners.some(w => names.indexOf(w) < 0)) return json_({ error: "Unknown player." });
+      if (winners.some(w => winners.filter(x => x === w).length > 4)) return json_({ error: "That's more than 4 wins for one player in one game." });
       const row = lastGameRow_(games) + 1;
       const now = new Date();
       const game = cleanGame_(req.game);
-      games.getRange(row, 3, 1, 2).clearDataValidations();
-      games.getRange(row, 1, 1, 4).setValues([[nightKey_(now), req.winner, now, game]]);
-      games.getRange(row, 1).setNumberFormat("yyyy-mm-dd");
-      games.getRange(row, 3).setNumberFormat("yyyy-mm-dd hh:mm");
+      const n = winners.length;
+      games.getRange(row, 3, n, 2).clearDataValidations();
+      games.getRange(row, 1, n, 4).setValues(winners.map(w => [nightKey_(now), w, now, game]));
+      games.getRange(row, 1, n, 1).setNumberFormat("yyyy-mm-dd");
+      games.getRange(row, 3, n, 1).setNumberFormat("yyyy-mm-dd hh:mm");
     } else if (req.action === "undo") {
       const row = lastGameRow_(games);
       if (row < 2) return json_({ error: "There are no games to undo." });
@@ -89,7 +95,14 @@ function doPost(e) {
       if (!(t instanceof Date) || Date.now() - t.getTime() > UNDO_HOURS * 3600 * 1000) {
         return json_({ error: "Undo only works for " + UNDO_HOURS + " hours after a win. To fix an older game, edit the Games tab in the sheet." });
       }
-      games.getRange(row, 1, 1, 4).clearContent();
+      // Remove the last win plus any rows recorded with it (same Recorded time = one multi-winner game)
+      let first = row;
+      while (first > 2) {
+        const p = games.getRange(first - 1, 3).getValue();
+        if (!(p instanceof Date) || p.getTime() !== t.getTime()) break;
+        first--;
+      }
+      games.getRange(first, 1, row - first + 1, 4).clearContent();
     } else if (req.action === "setAvatar") {
       const p = players.filter(x => x.name === req.player)[0];
       if (!p) return json_({ error: "Unknown player." });

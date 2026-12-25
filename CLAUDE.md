@@ -43,7 +43,10 @@ Fleet Activities Yokosuka (CFAY), Japan.
   full house < four of a kind < straight flush. Edit there for house rules.
   Horse Racing (🏇): a win-based game (the 2–12 dice-and-cards horse race board
   game) with a "🏇 How to play" card (section#rulesHorse). Everyone holding the
-  winning horse's cards gets a win.
+  winning horse's cards gets one win per card: `CONFIG.multiWin` games open a
+  "Who won?" dialog with a − / + counter (0–4) per player, sent as addWin
+  { winners: [...] } (names repeat, max 4 each). All rows of one multi-win share
+  the same Recorded time, and undo removes that whole group.
   Removing a player: tap their circle → 🗑️ Remove from scoreboard (Apps Script
   `removePlayer`). It clears only the Player/Avatar/Status cells in Standings (the
   Wins/Rank formulas stay; the empty slot is reused by the next added player).
