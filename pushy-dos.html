@@ -301,7 +301,10 @@
     .card { display: grid; gap: 0.7rem; }
     .card h2 { margin: 0; }
     .card p { margin: 0; }
-    .card-pick .btn[aria-pressed="false"] { opacity: 0.45; border-style: dashed; }
+    .card-pick .btn[aria-pressed="false"] { opacity: 0.5; border-style: dashed; }
+    .card-pick .btn[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 16%, transparent); }
+    .card-pick .tick { display: none; margin-left: 0.15rem; font-family: var(--body); font-weight: 700; }
+    .card-pick .btn[aria-pressed="true"] .tick { display: inline; }
     .card-opts { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
     .card-opts select {
       min-height: 40px; font: inherit; padding: 0.3rem 0.8rem; border-radius: 999px;
@@ -1648,10 +1651,20 @@
     /* ---------- Scorecard (Golf and other low-score-wins games) ---------- */
     let cardPick = null;   // players ticked for a new round (kept between refreshes)
     let cardPickFor = "";
-    function cardTotals(card) {
+    const hasScore = (v) => v !== null && v !== undefined;
+    // Holes (0-based) that every player has a score for; only these count when finishing early
+    function fullHoles(card) {
+      const out = [];
+      for (let h = 0; h < card.holes; h++) if (card.players.every(n => hasScore((card.scores[n] || [])[h]))) out.push(h);
+      return out;
+    }
+    // onlyFull: total just the holes everyone has played (what finishing counts)
+    function cardTotals(card, onlyFull) {
+      const full = onlyFull ? fullHoles(card) : null;
       return card.players.map(n => {
         const row = card.scores[n] || [];
-        return { name: n, total: row.reduce((a, b) => a + (b || 0), 0), filled: row.filter(v => v !== null && v !== undefined).length };
+        const total = full ? full.reduce((a, h) => a + row[h], 0) : row.reduce((a, b) => a + (b || 0), 0);
+        return { name: n, total, filled: row.filter(hasScore).length };
       });
     }
     function renderCard(data, players, roster) {
@@ -1667,13 +1680,15 @@
       if (!card) {
         // New round: who's playing + how many holes
         $("cardTitle").textContent = `${emojiOf(currentGame)} Start a ${currentGame} round`;
+        // Nobody starts picked: tapping a name adds them (starting with everyone picked made
+        // taps remove people, so the round started with the players who weren't tapped)
         if (!cardPick || cardPickFor !== currentGame) {
-          cardPick = new Set(players.filter(p => roster ? roster.has(p.name) : !p.status).map(p => p.name));
+          cardPick = new Set();
           cardPickFor = currentGame;
         }
         const intro = document.createElement("p");
         intro.className = "status";
-        intro.textContent = "Lowest total wins. Tap to choose who's playing:";
+        intro.textContent = "Lowest total wins. Tap everyone who's playing:";
         const chips = document.createElement("div");
         chips.className = "talk-chips card-pick";
         for (const p of players) {
@@ -1681,10 +1696,12 @@
           b.type = "button"; b.className = "btn"; b.style.setProperty("--c", p.color);
           b.setAttribute("aria-pressed", String(cardPick.has(p.name)));
           const av = document.createElement("span"); av.className = "av mini"; fillAvatar(av, p, false);
-          b.append(av, document.createTextNode(p.name));
+          const tick = document.createElement("span"); tick.className = "tick"; tick.setAttribute("aria-hidden", "true"); tick.textContent = "✓";
+          b.append(av, document.createTextNode(p.name), tick);
           b.addEventListener("click", () => {
             if (cardPick.has(p.name)) cardPick.delete(p.name); else cardPick.add(p.name);
             b.setAttribute("aria-pressed", String(cardPick.has(p.name)));
+            showCount();
           });
           chips.appendChild(b);
         }
@@ -1698,7 +1715,12 @@
         sel.value = String(cfg.holes || 9);
         lab.appendChild(sel);
         const start = document.createElement("button");
-        start.type = "button"; start.className = "btn"; start.textContent = `${emojiOf(currentGame)} Start round`;
+        start.type = "button"; start.className = "btn";
+        const showCount = () => {
+          const n = players.filter(p => cardPick.has(p.name)).length;
+          start.textContent = n ? `${emojiOf(currentGame)} Start round (${n} ${n === 1 ? "player" : "players"})` : `${emojiOf(currentGame)} Start round`;
+        };
+        showCount();
         start.disabled = busy;
         start.addEventListener("click", () => {
           const list = players.map(p => p.name).filter(n => cardPick.has(n));
@@ -1763,9 +1785,10 @@
       const actions = document.createElement("div");
       actions.className = "card-actions";
       const complete = holesDone >= card.holes;
+      const holesIn = fullHoles(card).length;
       const fin = document.createElement("button");
-      fin.type = "button"; fin.className = "btn"; fin.disabled = busy || !complete;
-      fin.textContent = complete ? "🏁 Finish & record winner" : `🏁 Finish (${holesDone}/${card.holes} holes in)`;
+      fin.type = "button"; fin.className = "btn"; fin.disabled = busy || holesIn === 0;
+      fin.textContent = complete ? "🏁 Finish & record winner" : `🏁 Finish early (${holesIn}/${card.holes} holes)`;
       fin.addEventListener("click", () => finishCard(card));
       const cancel = document.createElement("button");
       cancel.type = "button"; cancel.className = "btn small"; cancel.textContent = "Cancel round"; cancel.disabled = busy;
@@ -1791,12 +1814,18 @@
     }
 
     async function finishCard(card) {
-      const totals = cardTotals(card);
+      const full = fullHoles(card);
+      if (!full.length) { toast("Enter a score for everyone on at least one hole first.", false); return; }
+      const early = full.length < card.holes;
+      const totals = cardTotals(card, true);
       const low = Math.min(...totals.map(t => t.total));
       const winners = totals.filter(t => t.total === low).map(t => t.name);
+      const result = `${winners.length > 1 ? `Tie: ${joinNames(winners)} each get a win` : `${winners[0]} wins`} with ${low}.`;
       const ok = await ask({
-        title: "Finish the round?",
-        text: `${winners.length > 1 ? `Tie: ${joinNames(winners)} each get a win` : `${winners[0]} wins`} with ${low}.`,
+        title: early ? "Finish the round early?" : "Finish the round?",
+        text: early
+          ? `Only the ${full.length} ${full.length === 1 ? "hole" : "holes"} everyone has a score for will count. ${result}`
+          : result,
         ok: "Finish"
       });
       if (!ok) return;

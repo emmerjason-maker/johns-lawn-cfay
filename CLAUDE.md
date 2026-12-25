@@ -36,6 +36,9 @@ Fleet Activities Yokosuka (CFAY), Japan.
   Scores as JSON, Finished) via `startCard`, `setScore`, `finishCard` and
   `cancelCard`. One active round per game. Finishing writes the lowest total to
   the Games tab as that game's win (a tie gives each tied player a win).
+  "🏁 Finish early" works once every player has at least one hole in; only holes
+  every player has a score for count. The "Start a round" player chips start
+  unpicked (tap to add; picked ones show ✓ and the Start button shows the count).
   Pushy Dos winning hands: a collapsible "📜 Winning hands" card (static markup,
   section#rules) shown only on the Pushy Dos tab. Each rules card is a
   section.rules with data-game="<game>"; it shows only on that game's tab. Standard Pusoy Dos order:

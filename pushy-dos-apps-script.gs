@@ -174,9 +174,13 @@ function doPost(e) {
     } else if (req.action === "finishCard") {
       const card = findCard_(req.id);
       if (!card || card.status !== "active") return json_({ error: "That round has ended." });
-      const missing = card.players.some(n => card.scores[n].some(v => v === null));
-      if (missing) return json_({ error: "Fill in every hole first." });
-      const totals = card.players.map(n => ({ n: n, t: card.scores[n].reduce((a, b) => a + b, 0) }));
+      // Can finish early: only holes every player has a score for count toward the totals
+      const full = [];
+      for (let h = 0; h < card.holes; h++) {
+        if (card.players.every(n => card.scores[n][h] !== null && card.scores[n][h] !== undefined)) full.push(h);
+      }
+      if (!full.length) return json_({ error: "Enter a score for everyone on at least one hole first." });
+      const totals = card.players.map(n => ({ n: n, t: full.reduce((a, h) => a + card.scores[n][h], 0) }));
       const best = Math.min.apply(null, totals.map(x => x.t));
       const now = new Date();
       totals.filter(x => x.t === best).forEach(x => {   // lowest total wins; a tie gives each tied player a win
